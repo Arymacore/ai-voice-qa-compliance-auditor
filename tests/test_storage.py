@@ -166,3 +166,201 @@ def test_cli_save_flag_stores_results(tmp_path, monkeypatch, capsys):
     check = Store(f"sqlite:///{db.as_posix()}")
     assert {r["call_id"] for r in check.list()} == {"a_clean", "b_bad"}
     check.close()
+
+
+def test_creating_user_also_creates_personal_workspace(store):
+    assert store.create_user(
+        "alice",
+        "alice",
+        "test_hash",
+    ) is True
+
+    user = store.get_user_by_username("alice")
+    assert user is not None
+
+    workspace = store.get_workspace_for_user(user["id"])
+
+    assert workspace is not None
+    assert workspace["name"] == "alice's Workspace"
+    assert workspace["workspace_type"] == "personal"
+    assert workspace["role"] == "owner"
+
+
+def test_workspace_call_lists_are_isolated(store):
+    store.create_user("alice", "alice", "hash_a")
+    store.create_user("bob", "bob", "hash_b")
+
+    alice = store.get_user_by_username("alice")
+    bob = store.get_user_by_username("bob")
+
+    alice_workspace = store.get_workspace_for_user(alice["id"])
+    bob_workspace = store.get_workspace_for_user(bob["id"])
+
+    store.save_to_workspace(
+        result("alice_call"),
+        alice_workspace["id"],
+        alice["id"],
+    )
+    store.save_to_workspace(
+        result("bob_call"),
+        bob_workspace["id"],
+        bob["id"],
+    )
+
+    assert [
+        row["call_id"]
+        for row in store.list_in_workspace(alice_workspace["id"])
+    ] == ["alice_call"]
+
+    assert [
+        row["call_id"]
+        for row in store.list_in_workspace(bob_workspace["id"])
+    ] == ["bob_call"]
+
+
+def test_workspace_cannot_read_another_workspaces_call(store):
+    store.create_user("alice", "alice", "hash_a")
+    store.create_user("bob", "bob", "hash_b")
+
+    alice = store.get_user_by_username("alice")
+    bob = store.get_user_by_username("bob")
+
+    alice_workspace = store.get_workspace_for_user(alice["id"])
+    bob_workspace = store.get_workspace_for_user(bob["id"])
+
+    store.save_to_workspace(
+        result("bob_private_call"),
+        bob_workspace["id"],
+        bob["id"],
+    )
+
+    assert store.get_in_workspace(
+        "bob_private_call",
+        alice_workspace["id"],
+    ) is None
+
+    assert store.get_in_workspace(
+        "bob_private_call",
+        bob_workspace["id"],
+    ) is not None
+
+
+def test_workspace_cannot_delete_another_workspaces_call(store):
+    store.create_user("alice", "alice", "hash_a")
+    store.create_user("bob", "bob", "hash_b")
+
+    alice = store.get_user_by_username("alice")
+    bob = store.get_user_by_username("bob")
+
+    alice_workspace = store.get_workspace_for_user(alice["id"])
+    bob_workspace = store.get_workspace_for_user(bob["id"])
+
+    store.save_to_workspace(
+        result("bob_private_call"),
+        bob_workspace["id"],
+        bob["id"],
+    )
+
+    assert store.delete_in_workspace(
+        "bob_private_call",
+        alice_workspace["id"],
+    ) is False
+
+    assert store.get_in_workspace(
+        "bob_private_call",
+        bob_workspace["id"],
+    ) is not None
+
+
+def test_workspace_summaries_only_count_owned_calls(store):
+    store.create_user("alice", "alice", "hash_a")
+    store.create_user("bob", "bob", "hash_b")
+
+    alice = store.get_user_by_username("alice")
+    bob = store.get_user_by_username("bob")
+
+    alice_workspace = store.get_workspace_for_user(alice["id"])
+    bob_workspace = store.get_workspace_for_user(bob["id"])
+
+    store.save_to_workspace(
+        result("alice_pass", status="PASS"),
+        alice_workspace["id"],
+        alice["id"],
+    )
+    store.save_to_workspace(
+        result("bob_fail", status="FAIL", needs_review=True),
+        bob_workspace["id"],
+        bob["id"],
+    )
+
+    alice_summary = store.summary_for_workspace(alice_workspace["id"])
+    bob_summary = store.summary_for_workspace(bob_workspace["id"])
+
+    assert alice_summary["total"] == 1
+    assert alice_summary["by_status"] == {
+        "PASS": 1,
+        "REVIEW": 0,
+        "FAIL": 0,
+    }
+
+    assert bob_summary["total"] == 1
+    assert bob_summary["by_status"] == {
+        "PASS": 0,
+        "REVIEW": 0,
+        "FAIL": 1,
+    }
+    assert bob_summary["needs_review"] == 1
+
+
+def test_workspace_cannot_overwrite_another_workspaces_call(store):
+    store.create_user("alice", "alice", "hash_a")
+    store.create_user("bob", "bob", "hash_b")
+
+    alice = store.get_user_by_username("alice")
+    bob = store.get_user_by_username("bob")
+
+    alice_workspace = store.get_workspace_for_user(alice["id"])
+    bob_workspace = store.get_workspace_for_user(bob["id"])
+
+    store.save_to_workspace(
+        result("shared_call_id", status="PASS"),
+        alice_workspace["id"],
+        alice["id"],
+    )
+
+    with pytest.raises(ValueError, match="another workspace"):
+        store.save_to_workspace(
+            result("shared_call_id", status="FAIL"),
+            bob_workspace["id"],
+            bob["id"],
+        )
+
+    saved = store.get_in_workspace(
+        "shared_call_id",
+        alice_workspace["id"],
+    )
+
+    assert saved["compliance"]["status"] == "PASS"
+    assert store.get_in_workspace(
+        "shared_call_id",
+        bob_workspace["id"],
+    ) is None
+
+
+def test_admin_workspace_is_reused(store):
+    first_id = store.get_or_create_admin_workspace("admin")
+    second_id = store.get_or_create_admin_workspace("ADMIN")
+
+    assert first_id == second_id
+
+
+def test_concurrent_admin_workspace_creation_reuses_one_workspace(store):
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        workspace_ids = list(
+            executor.map(
+                store.get_or_create_admin_workspace,
+                ["admin"] * 4,
+            )
+        )
+
+    assert len(set(workspace_ids)) == 1

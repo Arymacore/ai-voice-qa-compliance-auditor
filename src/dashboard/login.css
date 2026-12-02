@@ -161,3 +161,35 @@ button:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+.login-switch {
+  margin: 20px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.login-switch a {
+  color: var(--purple);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.login-switch a:hover {
+  color: #c4b5fd;
+  text-decoration: underline;
+}
+
+.field-help {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.success {
+  min-height: 1.4em;
+  margin: 14px 0 0;
+  color: var(--green);
+  font-size: 12px;
+  text-align: center;
+}

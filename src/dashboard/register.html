@@ -1,0 +1,78 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create account | Midnight Violet AI Voice QA Auditor</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/login.css">
+  <script src="/register.js" defer></script>
+</head>
+<body>
+  <main class="login-wrap">
+    <div class="brand">
+      <div class="brand-icon">&#10022;</div>
+      <div class="brand-text">
+        <h2>VIOLET<span>AI</span></h2>
+        <p>COMPLIANCE INTELLIGENCE</p>
+      </div>
+    </div>
+
+    <section class="login-card" aria-labelledby="register-title">
+      <div class="eyebrow">&#10022; CREATE YOUR ACCOUNT</div>
+      <h1 id="register-title">Join <span>Violet AI.</span></h1>
+      <p class="sub">Create an account to access call analyses and compliance results.</p>
+
+      <form id="register-form">
+        <label for="username">Username</label>
+        <input
+          id="username"
+          name="username"
+          type="text"
+          minlength="3"
+          maxlength="32"
+          pattern="[A-Za-z0-9._-]{3,32}"
+          autocomplete="username"
+          aria-describedby="username-help"
+          required
+          autofocus
+        >
+        <p id="username-help" class="field-help">3–32 characters: letters, numbers, periods, underscores, or hyphens.</p>
+
+        <label for="password">Password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          minlength="12"
+          maxlength="128"
+          autocomplete="new-password"
+          required
+        >
+
+        <label for="confirm-password">Confirm password</label>
+        <input
+          id="confirm-password"
+          name="confirm-password"
+          type="password"
+          minlength="12"
+          maxlength="128"
+          autocomplete="new-password"
+          required
+        >
+
+        <button id="register-button" type="submit" class="btn-primary">Create account</button>
+        <p id="error" class="error" role="alert"></p>
+        <p id="success" class="success" role="status"></p>
+      </form>
+
+      <p class="login-switch">Already have an account? <a href="/login">Sign in</a></p>
+    </section>
+
+    <footer class="login-footer">
+      <span class="status-dot"></span>
+      <span>AI VOICE QA &amp; COMPLIANCE AUDITOR</span>
+    </footer>
+  </main>
+</body>
+</html>

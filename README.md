@@ -64,8 +64,9 @@ Live demo: https://ai-voice-qa-compliance-auditor.onrender.com (the free instanc
 | OPENAI_API_KEY | OpenAI API key |
 | UPLOADS_PER_HOUR | Upload rate limit, default 20 |
 | SESSION_HOURS | Optional sign-in session length, default 8 |
+| SESSION_SECRET | Required independent session-signing secret (minimum 32 characters) |
 
-Set these in the host's environment settings. Never commit them.
+Set these in the host's environment settings. Never commit them. Generate `SESSION_SECRET` with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Keep this value private and use a unique secret for each environment.
 
 ### Steps
 
@@ -73,7 +74,7 @@ Set these in the host's environment settings. Never commit them.
 2. Load the sample calls into it. In PowerShell, set `$env:DATABASE_URL` to the string, run `python -m src.scoring.analysis data/sample --save`, then run `Remove-Item Env:DATABASE_URL`.
 3. In Render, choose New, then Web Service, then Public Git Repository, and enter this repository's URL.
 4. Set branch `main`, runtime Docker, instance type Free, region US East (Virginia), and health check path `/api/health`.
-5. Add the environment variables above and deploy.
+5. Add the environment variables above, including a newly generated `SESSION_SECRET`, and deploy.
 6. Open the `.onrender.com` link and sign in. After later code changes, use Manual Deploy.
 
 See docs/security.md for the security review and known limitations.

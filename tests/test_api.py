@@ -49,7 +49,9 @@ def loaded(client, store, tmp_path):
     folder.mkdir()
     shutil.copy(CLEAN, folder / "a_clean.txt")
     shutil.copy(BAD, folder / "b_bad.txt")
-    store.save_many(analyze_folder(folder, use_llm=False))
+    admin_workspace_id = store.get_or_create_admin_workspace("reviewer")
+    for result in analyze_folder(folder, use_llm=False):
+        store.save_to_workspace(result, workspace_id=admin_workspace_id)
     return client
 
 
@@ -89,6 +91,10 @@ def test_app_refuses_to_start_without_credentials(store):
 def test_credentials_can_come_from_the_environment(store, monkeypatch):
     monkeypatch.setenv("DASHBOARD_USER", "envuser")
     monkeypatch.setenv("DASHBOARD_PASSWORD", "envpass")
+    monkeypatch.setenv(
+        "SESSION_SECRET",
+        "test-only-session-secret-with-at-least-32-characters",
+    )
     c = TestClient(create_app(store=store, use_llm=False))
     good = {"Authorization": "Basic " + base64.b64encode(b"envuser:envpass").decode()}
     assert c.get("/api/summary", headers=good).status_code == 200
@@ -205,3 +211,115 @@ def test_upload_can_use_the_llm_layer(store):
     c = TestClient(create_app(store=store, user="reviewer", password="s3cret-pass", llm_client=fake))
     body = upload(c, "clean.txt", CLEAN.read_bytes()).json()
     assert body["compliance"]["engine"] == "hybrid" and body["tone"]["flag"] == "OK"
+# ---------- workspace isolation through the API ----------
+
+def _register_and_login(client, username):
+    registration = client.post(
+        "/register",
+        json={
+            "username": username,
+            "password": "a-secure-password-123",
+        },
+    )
+    assert registration.status_code == 201
+
+    login = client.post(
+        "/login",
+        json={
+            "username": username,
+            "password": "a-secure-password-123",
+        },
+    )
+    assert login.status_code == 200
+
+
+def test_registered_users_cannot_access_each_others_calls(store):
+    alice = TestClient(
+        create_app(
+            store=store,
+            user="reviewer",
+            password="s3cret-pass",
+            use_llm=False,
+        )
+    )
+    bob = TestClient(
+        create_app(
+            store=store,
+            user="reviewer",
+            password="s3cret-pass",
+            use_llm=False,
+        )
+    )
+
+    _register_and_login(alice, "alice")
+    _register_and_login(bob, "bob")
+
+    # Alice uploads a call into her authenticated workspace.
+    response = upload(
+        alice,
+        "alice_call.txt",
+        CLEAN.read_bytes(),
+        headers={},
+    )
+    assert response.status_code == 201
+    call_id = response.json()["call_id"]
+
+    # Alice can see her own call.
+    assert alice.get("/api/calls").json()[0]["call_id"] == call_id
+    assert alice.get(f"/api/calls/{call_id}").status_code == 200
+    assert alice.get("/api/summary").json()["total"] == 1
+
+    # Bob cannot list, retrieve, or delete Alice's call.
+    assert bob.get("/api/calls").json() == []
+    assert bob.get("/api/summary").json()["total"] == 0
+    assert bob.get(f"/api/calls/{call_id}").status_code == 404
+    assert bob.delete(f"/api/calls/{call_id}").status_code == 404
+
+    # Bob's failed delete must not affect Alice's record.
+    assert alice.get(f"/api/calls/{call_id}").status_code == 200
+    assert alice.get("/api/summary").json()["total"] == 1
+
+
+def test_registered_user_workspace_is_separate_from_admin_workspace(
+    client, store, tmp_path
+):
+    import shutil
+
+    # Seed one call in the configured admin workspace.
+    folder = tmp_path / "admin_calls"
+    folder.mkdir()
+    shutil.copy(CLEAN, folder / "admin_call.txt")
+
+    admin_workspace_id = store.get_or_create_admin_workspace("reviewer")
+    results = analyze_folder(folder, use_llm=False)
+    assert len(results) == 1
+
+    store.save_to_workspace(
+        results[0],
+        workspace_id=admin_workspace_id,
+    )
+
+    # Create an independent registered-user session.
+    registered = TestClient(
+        create_app(
+            store=store,
+            user="reviewer",
+            password="s3cret-pass",
+            use_llm=False,
+        )
+    )
+    _register_and_login(registered, "privateuser")
+
+    # Admin sees the seeded call; the registered user sees an empty workspace.
+    admin_summary = client.get("/api/summary", headers=AUTH).json()
+    user_summary = registered.get("/api/summary").json()
+
+    assert admin_summary["total"] == 1
+    assert user_summary["total"] == 0
+
+    admin_call_id = results[0]["call_id"]
+    assert client.get(
+        f"/api/calls/{admin_call_id}",
+        headers=AUTH,
+    ).status_code == 200
+    assert registered.get(f"/api/calls/{admin_call_id}").status_code == 404
