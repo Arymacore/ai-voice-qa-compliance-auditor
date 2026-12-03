@@ -116,12 +116,12 @@ Uploaded transcripts are never interpreted as markup.
 
     function when(iso) {
 
-        if (!iso) return "â€”";
+        if (!iso) return "\u2014";
 
         const date = new Date(iso);
 
         return Number.isNaN(date.getTime())
-            ? "â€”"
+            ? "\u2014"
             : date.toLocaleString();
     }
 
@@ -192,42 +192,42 @@ Uploaded transcripts are never interpreted as markup.
             {
                 label: "Total Conversations",
                 value: summary.total,
-                icon: "â—ˆ",
+                icon: "\u25C9",
                 footer: "All analyzed calls"
             },
 
             {
                 label: "Needs Attention",
                 value: summary.needs_review,
-                icon: "âš‘",
+                icon: "\u26A0",
                 footer: "Conversations requiring review"
             },
 
             {
                 label: "Compliance Failures",
                 value: summary.by_status.FAIL,
-                icon: "âœ•",
+                icon: "\u2715",
                 footer: "Calls with compliance violations"
             },
 
             {
                 label: "Pending Review",
                 value: summary.by_status.REVIEW,
-                icon: "â—Ž",
+                icon: "\u25F7",
                 footer: "Calls marked for review"
             },
 
             {
                 label: "Compliance Passed",
                 value: summary.by_status.PASS,
-                icon: "âœ“",
+                icon: "\u2713",
                 footer: "Calls meeting compliance checks"
             },
 
             {
                 label: "Tone Concerns",
                 value: summary.tone_review,
-                icon: "â—‡",
+                icon: "\u223F",
                 footer: "Calls flagged for agent tone"
             }
         ];
@@ -455,7 +455,7 @@ Uploaded transcripts are never interpreted as markup.
 
                 el("div", {
                     class: "risk-description",
-                    text: risk.count + " calls Â· " + risk.description
+                    text: risk.count + " calls \u00B7 " + risk.description
                 })
 
             ]);
@@ -569,7 +569,7 @@ Uploaded transcripts are never interpreted as markup.
                 el("td", {
                     text: (row.review_reasons || []).length
                         ? row.review_reasons.join(", ")
-                        : "â€”"
+                        : "\u2014"
                 }),
 
                 el("td", {
@@ -888,7 +888,7 @@ Uploaded transcripts are never interpreted as markup.
         return el("tr", null, [
 
             el("td", {
-                text: rule.rule_id + " Â· " + rule.name
+                text: rule.rule_id + " \u00B7 " + rule.name
             }),
 
             el("td", {
@@ -911,7 +911,7 @@ Uploaded transcripts are never interpreted as markup.
             }),
 
             el("td", {
-                text: rule.evidence || "â€”"
+                text: rule.evidence || "\u2014"
             })
 
         ]);
@@ -1021,7 +1021,7 @@ Uploaded transcripts are never interpreted as markup.
 
                 badge(
                     "Compliance " + result.compliance.status +
-                    " Â· " + (
+                    " \u00B7 " + (
                         result.compliance.score === undefined ||
                         result.compliance.score === null
                         ? "n/a"
@@ -1036,7 +1036,7 @@ Uploaded transcripts are never interpreted as markup.
                     (
                         result.tone.score === null
                             ? ""
-                            : " Â· " + result.tone.score + "/100"
+                            : " \u00B7 " + result.tone.score + "/100"
                     ),
 
                     toneKind(result.tone.flag)
@@ -1071,9 +1071,9 @@ Uploaded transcripts are never interpreted as markup.
                 class: "meta",
 
                 text: reviewText +
-                    " Â· " + result.source_file +
-                    " Â· Analyzed " + when(result.analyzed_at) +
-                    " Â· Engine: " + result.compliance.engine
+                    " \u00B7 " + result.source_file +
+                    " \u00B7 Analyzed " + when(result.analyzed_at) +
+                    " \u00B7 Engine: " + result.compliance.engine
 
             })
 
@@ -1097,7 +1097,7 @@ Uploaded transcripts are never interpreted as markup.
 
                 el("p", {
                     class: "meta",
-                    text: "âš  Speaker attribution requires review: " +
+                    text: "\u26A0 Speaker attribution requires review: " +
                         (
                             result.compliance.attribution_error ||
                             "Agent and Customer roles could not be verified."
@@ -1573,7 +1573,7 @@ async function removeCall(callId) {
         try {
 
             showMessage(
-                "Analyzing " + file.name + "â€¦"
+                "Analyzing " + file.name + "\u2026"
             );
 
             const result = await api(
