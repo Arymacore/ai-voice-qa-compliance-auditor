@@ -116,12 +116,12 @@ Uploaded transcripts are never interpreted as markup.
 
     function when(iso) {
 
-        if (!iso) return "—";
+        if (!iso) return "â€”";
 
         const date = new Date(iso);
 
         return Number.isNaN(date.getTime())
-            ? "—"
+            ? "â€”"
             : date.toLocaleString();
     }
 
@@ -192,42 +192,42 @@ Uploaded transcripts are never interpreted as markup.
             {
                 label: "Total Conversations",
                 value: summary.total,
-                icon: "◈",
+                icon: "â—ˆ",
                 footer: "All analyzed calls"
             },
 
             {
                 label: "Needs Attention",
                 value: summary.needs_review,
-                icon: "⚑",
+                icon: "âš‘",
                 footer: "Conversations requiring review"
             },
 
             {
                 label: "Compliance Failures",
                 value: summary.by_status.FAIL,
-                icon: "✕",
+                icon: "âœ•",
                 footer: "Calls with compliance violations"
             },
 
             {
                 label: "Pending Review",
                 value: summary.by_status.REVIEW,
-                icon: "◎",
+                icon: "â—Ž",
                 footer: "Calls marked for review"
             },
 
             {
                 label: "Compliance Passed",
                 value: summary.by_status.PASS,
-                icon: "✓",
+                icon: "âœ“",
                 footer: "Calls meeting compliance checks"
             },
 
             {
                 label: "Tone Concerns",
                 value: summary.tone_review,
-                icon: "◇",
+                icon: "â—‡",
                 footer: "Calls flagged for agent tone"
             }
         ];
@@ -455,7 +455,7 @@ Uploaded transcripts are never interpreted as markup.
 
                 el("div", {
                     class: "risk-description",
-                    text: risk.count + " calls · " + risk.description
+                    text: risk.count + " calls Â· " + risk.description
                 })
 
             ]);
@@ -569,7 +569,7 @@ Uploaded transcripts are never interpreted as markup.
                 el("td", {
                     text: (row.review_reasons || []).length
                         ? row.review_reasons.join(", ")
-                        : "—"
+                        : "â€”"
                 }),
 
                 el("td", {
@@ -633,11 +633,9 @@ Uploaded transcripts are never interpreted as markup.
 
         });
 
-        return labelled.length
-            ? labelled
-            : lines.map((_, index) => index);
+        // Never treat neutral or unidentified speakers as Agent speech.
+        return labelled;
     }
-
 
     function findRanges(lines, items) {
 
@@ -890,7 +888,7 @@ Uploaded transcripts are never interpreted as markup.
         return el("tr", null, [
 
             el("td", {
-                text: rule.rule_id + " · " + rule.name
+                text: rule.rule_id + " Â· " + rule.name
             }),
 
             el("td", {
@@ -913,7 +911,7 @@ Uploaded transcripts are never interpreted as markup.
             }),
 
             el("td", {
-                text: rule.evidence || "—"
+                text: rule.evidence || "â€”"
             })
 
         ]);
@@ -1023,7 +1021,12 @@ Uploaded transcripts are never interpreted as markup.
 
                 badge(
                     "Compliance " + result.compliance.status +
-                    " · " + result.compliance.score + "/100",
+                    " Â· " + (
+                        result.compliance.score === undefined ||
+                        result.compliance.score === null
+                        ? "n/a"
+                        : result.compliance.score + "/100"
+                    ),
 
                     statusKind(result.compliance.status)
                 ),
@@ -1033,7 +1036,7 @@ Uploaded transcripts are never interpreted as markup.
                     (
                         result.tone.score === null
                             ? ""
-                            : " · " + result.tone.score + "/100"
+                            : " Â· " + result.tone.score + "/100"
                     ),
 
                     toneKind(result.tone.flag)
@@ -1068,9 +1071,9 @@ Uploaded transcripts are never interpreted as markup.
                 class: "meta",
 
                 text: reviewText +
-                    " · " + result.source_file +
-                    " · Analyzed " + when(result.analyzed_at) +
-                    " · Engine: " + result.compliance.engine
+                    " Â· " + result.source_file +
+                    " Â· Analyzed " + when(result.analyzed_at) +
+                    " Â· Engine: " + result.compliance.engine
 
             })
 
@@ -1083,6 +1086,22 @@ Uploaded transcripts are never interpreted as markup.
                 el("p", {
                     class: "meta",
                     text: "Note: " + result.compliance.llm_error
+                })
+
+            );
+        }
+
+                if (result.compliance.attribution_verified === false) {
+
+            parts.push(
+
+                el("p", {
+                    class: "meta",
+                    text: "âš  Speaker attribution requires review: " +
+                        (
+                            result.compliance.attribution_error ||
+                            "Agent and Customer roles could not be verified."
+                        )
                 })
 
             );
@@ -1554,7 +1573,7 @@ async function removeCall(callId) {
         try {
 
             showMessage(
-                "Analyzing " + file.name + "…"
+                "Analyzing " + file.name + "â€¦"
             );
 
             const result = await api(

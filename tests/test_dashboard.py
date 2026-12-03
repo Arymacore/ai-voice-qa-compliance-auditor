@@ -75,3 +75,21 @@ def test_script_never_turns_untrusted_text_into_markup():
     js = (DASHBOARD_DIR / "dashboard.js").read_text(encoding="utf-8")
     for banned in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"]:
         assert banned not in js, f"dashboard.js must not use {banned}"
+
+
+def test_evidence_highlighting_only_targets_explicit_agent_lines():
+    js = (DASHBOARD_DIR / "dashboard.js").read_text(encoding="utf-8")
+
+    function = re.search(
+        r"function agentLineIndexes\(lines\)\s*\{(.*?)\n    \}",
+        js,
+        re.DOTALL,
+    )
+
+    assert function is not None
+
+    body = function.group(1)
+
+    assert r"/^\s*agent:/i.test(line)" in body
+    assert "return labelled;" in body
+    assert "lines.map((_, index) => index)" not in body

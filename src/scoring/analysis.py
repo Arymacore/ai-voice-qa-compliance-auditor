@@ -35,7 +35,11 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.detection.detector import ComplianceReport, analyze_transcript
+from src.detection.detector import (
+    ComplianceReport,
+    analyze_transcript,
+    analyze_diarized_transcript,
+)
 from src.detection.tone import ToneReport, analyze_tone
 from src.ingestion.file_validator import (
     SUPPORTED_AUDIO_EXTENSIONS,
@@ -50,11 +54,20 @@ COMPLIANCE_WEIGHT = 0.7
 TONE_WEIGHT = 0.3
 
 
-def combined_score(compliance_score: int, tone_score: int | None) -> int:
-    """Weighted blend of compliance and tone (0-100). Compliance alone if tone is unavailable."""
+def combined_score(
+    compliance_score: int | None,
+    tone_score: int | None,
+) -> int | None:
+    if compliance_score is None:
+        return None
+
     if tone_score is None:
         return int(compliance_score)
-    return round(COMPLIANCE_WEIGHT * compliance_score + TONE_WEIGHT * tone_score)
+
+    return round(
+        COMPLIANCE_WEIGHT * compliance_score
+        + TONE_WEIGHT * tone_score
+    )
 
 
 def compliance_to_dict(report: ComplianceReport) -> dict:
@@ -63,6 +76,8 @@ def compliance_to_dict(report: ComplianceReport) -> dict:
         "score": report.score,
         "engine": report.engine,
         "llm_error": report.llm_error,
+        "attribution_verified": report.attribution_verified,
+        "attribution_error": report.attribution_error,
         "rules": [
             {
                 "rule_id": r.rule_id,
@@ -96,6 +111,7 @@ def tone_to_dict(report: ToneReport) -> dict:
     }
 
 
+
 def analyze_call(
     file_path: str | Path,
     use_llm: bool = True,
@@ -104,15 +120,46 @@ def analyze_call(
 ) -> dict:
     """Ingest one call and return its full analysis. Raises IngestionError if unreadable."""
     ingested = ingest_call(file_path)
-    text = ingested.text
 
-    compliance = analyze_transcript(
-        text, source_file=ingested.source_file, use_llm=use_llm, llm_client=llm_client
-    )
-    if use_llm:
-        tone = analyze_tone(text, client=llm_client)
+    # Audio with diarized speaker segments requires explicit LLM role attribution.
+    if ingested.diarized and ingested.segments:
+        compliance = analyze_diarized_transcript(
+            ingested.segments,
+            source_file=ingested.source_file,
+            use_llm=use_llm,
+            llm_client=llm_client,
+        )
+
+        # Use Agent/Customer labels only after successful role attribution.
+        # Otherwise preserve the neutral transcript for review.
+        text = compliance.attributed_transcript or ingested.text
+
     else:
-        tone = ToneReport(available=False, error="Tone scoring is off (LLM disabled).")
+        # Preserve the existing path for pre-labelled text and ordinary transcripts.
+        text = ingested.text
+        compliance = analyze_transcript(
+            text,
+            source_file=ingested.source_file,
+            use_llm=use_llm,
+            llm_client=llm_client,
+        )
+
+    # Tone must never be evaluated until Agent attribution is verified.
+    if not use_llm:
+        tone = ToneReport(
+            available=False,
+            error="Tone scoring is off (LLM disabled).",
+        )
+    elif not compliance.attribution_verified:
+        tone = ToneReport(
+            available=False,
+            error=(
+                "Tone scoring skipped because Agent speaker attribution "
+                "could not be verified."
+            ),
+        )
+    else:
+        tone = analyze_tone(text, client=llm_client)
 
     reasons = []
     if compliance.status != "PASS":
@@ -132,6 +179,7 @@ def analyze_call(
         "tone": tone_to_dict(tone),
         "transcript": text if include_transcript else None,
     }
+
 
 
 def analyze_folder(

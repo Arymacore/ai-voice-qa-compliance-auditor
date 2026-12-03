@@ -1,19 +1,3 @@
-"""
-transcriber.py
-
-Wraps an ASR (automatic speech recognition) provider so the rest of the
-pipeline never has to know which transcription service is behind it.
-
-For Sprint 1, this targets the OpenAI Whisper API. If the provider changes
-later, only this file should need to change — everything downstream just
-calls `transcribe_audio()` or `read_text_transcript()`.
-
-Requires:
-    pip install openai   (already done in Step 4)
-
-Environment variable required:
-    OPENAI_API_KEY   (never hardcode this — see docs/security.md)
-"""
 
 from __future__ import annotations
 
@@ -23,12 +7,12 @@ from pathlib import Path
 
 try:
     from openai import OpenAI
-except ImportError:  # pragma: no cover - dependency not installed yet
-    OpenAI = None  # type: ignore
+except ImportError:
+    OpenAI = None
 
 
 class TranscriptionError(Exception):
-    """Raised when a file cannot be transcribed."""
+    """Raised when audio or text transcription fails."""
 
 
 @dataclass
@@ -36,47 +20,128 @@ class TranscriptionResult:
     text: str
     source_file: str
     provider: str = "whisper-1"
+    segments: list[dict] | None = None
+    duration: float | None = None
+    diarized: bool = False
 
 
-def _get_client() -> "OpenAI":
+def _get_client():
     if OpenAI is None:
         raise TranscriptionError(
-            "The 'openai' package is not installed. Run: pip install openai"
+            "The OpenAI package is not installed. Install the project requirements."
         )
+
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         raise TranscriptionError(
-            "OPENAI_API_KEY is not set. Add it to your environment (see .env.example)."
+            "OPENAI_API_KEY is not configured. Add it to your environment."
         )
+
     return OpenAI(api_key=api_key)
 
 
-def transcribe_audio(file_path: str | Path) -> TranscriptionResult:
-    """
-    Transcribe a single audio file using the Whisper API.
+def _format_diarized_segments(response) -> tuple[str, list[dict]]:
+    """Convert API speaker IDs into stable, neutral transcript labels."""
+    response_segments = getattr(response, "segments", None)
 
-    This is the audio path of ingestion. For plain-text transcripts (already
-    in text form), use `read_text_transcript` instead — no API call needed.
-    """
-    path = Path(file_path)
-    client = _get_client()
+    if not response_segments:
+        return "", []
 
-    with open(path, "rb") as audio_file:
-        response = client.audio.transcriptions.create(
-            model="whisper-1",
-            file=audio_file,
+    speaker_labels: dict[str, str] = {}
+    formatted_segments: list[dict] = []
+    transcript_lines: list[str] = []
+
+    for segment in response_segments:
+        speaker_id = getattr(segment, "speaker", None)
+        segment_text = str(getattr(segment, "text", "") or "").strip()
+
+        if not speaker_id or not segment_text:
+            continue
+
+        speaker_id = str(speaker_id)
+
+        if speaker_id not in speaker_labels:
+            speaker_labels[speaker_id] = f"Speaker {len(speaker_labels) + 1}"
+
+        speaker_label = speaker_labels[speaker_id]
+
+        formatted_segments.append(
+            {
+                "speaker_id": speaker_id,
+                "speaker": speaker_label,
+                "start": getattr(segment, "start", None),
+                "end": getattr(segment, "end", None),
+                "text": segment_text,
+            }
         )
 
-    return TranscriptionResult(text=response.text, source_file=str(path))
+        # Join consecutive segments from the same speaker into one line.
+        line = f"{speaker_label}: {segment_text}"
+        if transcript_lines and transcript_lines[-1].startswith(
+            f"{speaker_label}: "
+        ):
+            transcript_lines[-1] += f" {segment_text}"
+        else:
+            transcript_lines.append(line)
+
+    return "\n".join(transcript_lines), formatted_segments
 
 
-def read_text_transcript(file_path: str | Path) -> TranscriptionResult:
-    """
-    Read an already-transcribed call (plain .txt file) without calling any API.
-    Used for calls sourced from public transcript datasets rather than raw audio.
-    """
+def transcribe_audio(file_path):
+    path = Path(file_path)
+    if not path.is_file():
+        raise TranscriptionError(f"Audio file not found: {path}")
+
+    client = _get_client()
+    model = os.environ.get(
+        "OPENAI_DIARIZATION_MODEL",
+        "gpt-4o-transcribe-diarize",
+    )
+
+    try:
+        with open(path, "rb") as audio_file:
+            response = client.audio.transcriptions.create(
+                model=model,
+                file=audio_file,
+                response_format="diarized_json",
+                chunking_strategy="auto",
+            )
+    except Exception as exc:
+        raise TranscriptionError(
+            f"Audio transcription failed: {exc}"
+        ) from exc
+
+    transcript, segments = _format_diarized_segments(response)
+
+    # If the provider returns no usable speaker segments, preserve its text.
+    # Downstream analysis must treat this as unattributed, not as Agent speech.
+    if not transcript:
+        transcript = str(getattr(response, "text", "") or "").strip()
+
+    if not transcript:
+        raise TranscriptionError(
+            "The transcription provider returned no usable transcript."
+        )
+
+    return TranscriptionResult(
+        text=transcript,
+        source_file=str(path),
+        provider=model,
+        segments=segments or None,
+        duration=getattr(response, "duration", None),
+        diarized=bool(segments),
+    )
+
+
+def read_text_transcript(file_path):
     path = Path(file_path)
     text = path.read_text(encoding="utf-8").strip()
+
     if not text:
-        raise TranscriptionError(f"Text transcript at {path} is empty.")
-    return TranscriptionResult(text=text, source_file=str(path), provider="pre-transcribed")
+        raise TranscriptionError("The transcript file is empty.")
+
+    return TranscriptionResult(
+        text=text,
+        source_file=str(path),
+        provider="pre-transcribed",
+    )

@@ -22,6 +22,8 @@ from src.detection.llm_classifier import (
     LLMClassificationError,
     build_messages,
     parse_response,
+    parse_diarized_response,
+    classify_diarized_with_llm,
 )
 from src.detection.rules import ALL_RULES
 
@@ -190,3 +192,184 @@ def test_evaluate_warns_when_llm_unavailable():
     stats = evaluate(use_llm=True, llm_client=client)
     assert stats["llm_failures"] == stats["calls"]
     assert stats["status_correct"] == 9  # identical to the regex baseline
+
+
+# ---------- diarized speaker attribution ----------
+
+def diarized_payload(speaker_roles, **overrides):
+    """Build a diarized JSON reply using the existing rule payload helper."""
+    results = json.loads(payload(**overrides))["results"]
+    return json.dumps({
+        "speaker_roles": speaker_roles,
+        "results": results,
+    })
+
+
+def test_diarized_parser_verifies_agent_and_customer():
+    speaker_texts = {
+        "Speaker 1": (
+            "Hello. I'm a debt collector. This call may be recorded."
+        ),
+        "Speaker 2": "I'm the account holder.",
+    }
+
+    reply = diarized_payload(
+        {
+            "Speaker 1": {
+                "role": "agent",
+                "evidence": "I'm a debt collector.",
+            },
+            "Speaker 2": {
+                "role": "customer",
+                "evidence": "I'm the account holder.",
+            },
+        },
+        R1=(True, "This call may be recorded."),
+        R2=(True, "I'm a debt collector."),
+    )
+
+    result = parse_diarized_response(reply, speaker_texts, ALL_RULES)
+
+    assert result.attribution_verified is True
+    assert result.agent_speaker == "Speaker 1"
+    assert result.customer_speaker == "Speaker 2"
+    assert result.agent_text == speaker_texts["Speaker 1"]
+    assert result.verdicts["R1"].grounded is True
+    assert result.verdicts["R2"].grounded is True
+
+
+def test_diarized_parser_rejects_agent_role_without_explicit_evidence():
+    speaker_texts = {
+        "Speaker 1": "Hello, this is Sam calling from ABC Collections.",
+        "Speaker 2": "I need help with my account.",
+    }
+
+    reply = diarized_payload({
+        "Speaker 1": {
+            "role": "agent",
+            "evidence": "Hello, this is Sam calling from ABC Collections.",
+        },
+        "Speaker 2": {
+            "role": "unknown",
+            "evidence": None,
+        },
+    })
+
+    result = parse_diarized_response(reply, speaker_texts, ALL_RULES)
+
+    assert result.attribution_verified is False
+    assert result.agent_speaker is None
+    assert result.agent_text == ""
+    assert result.verdicts == {}
+
+
+def test_diarized_parser_rejects_fabricated_role_evidence():
+    speaker_texts = {
+        "Speaker 1": "Hello, this is Sam. How can I help you?",
+        "Speaker 2": "I'm the account holder.",
+    }
+
+    reply = diarized_payload({
+        "Speaker 1": {
+            "role": "agent",
+            "evidence": "I'm a debt collector.",
+        },
+        "Speaker 2": {
+            "role": "customer",
+            "evidence": "I'm the account holder.",
+        },
+    })
+
+    result = parse_diarized_response(reply, speaker_texts, ALL_RULES)
+
+    assert result.attribution_verified is False
+    assert result.agent_speaker is None
+
+
+def test_diarized_parser_rejects_evidence_from_the_wrong_speaker():
+    speaker_texts = {
+        "Speaker 1": "I'm a debt collector.",
+        "Speaker 2": "Hello, how are you?",
+    }
+
+    reply = diarized_payload({
+        "Speaker 1": {
+            "role": "unknown",
+            "evidence": None,
+        },
+        "Speaker 2": {
+            "role": "agent",
+            "evidence": "I'm a debt collector.",
+        },
+    })
+
+    result = parse_diarized_response(reply, speaker_texts, ALL_RULES)
+
+    assert result.attribution_verified is False
+    assert result.agent_speaker is None
+
+
+def test_diarized_parser_rejects_multiple_agent_speakers():
+    speaker_texts = {
+        "Speaker 1": "I'm a debt collector.",
+        "Speaker 2": "I'm a collections representative.",
+    }
+
+    reply = diarized_payload({
+        "Speaker 1": {
+            "role": "agent",
+            "evidence": "I'm a debt collector.",
+        },
+        "Speaker 2": {
+            "role": "agent",
+            "evidence": "I'm a collections representative.",
+        },
+    })
+
+    result = parse_diarized_response(reply, speaker_texts, ALL_RULES)
+
+    assert result.attribution_verified is False
+    assert result.agent_speaker is None
+
+
+def test_diarized_classifier_uses_one_json_mode_request():
+    speaker_texts = {
+        "Speaker 1": "I'm a debt collector. This call may be recorded.",
+        "Speaker 2": "I'm the account holder.",
+    }
+
+    reply = diarized_payload(
+        {
+            "Speaker 1": {
+                "role": "agent",
+                "evidence": "I'm a debt collector.",
+            },
+            "Speaker 2": {
+                "role": "customer",
+                "evidence": "I'm the account holder.",
+            },
+        },
+        R1=(True, "This call may be recorded."),
+        R2=(True, "I'm a debt collector."),
+    )
+
+    client, completions = fake_client(content=reply)
+
+    result = classify_diarized_with_llm(
+        speaker_texts,
+        rules=ALL_RULES,
+        client=client,
+    )
+
+    assert result.attribution_verified is True
+    assert result.agent_speaker == "Speaker 1"
+
+    sent = completions.last_kwargs
+    assert sent["response_format"] == {"type": "json_object"}
+    assert sent["temperature"] == 0
+
+    # Both speakers must be included so the model can compare their roles.
+    user_message = sent["messages"][1]["content"]
+    assert "Speaker 1:" in user_message
+    assert "Speaker 2:" in user_message
+    assert "I'm the account holder." in user_message
